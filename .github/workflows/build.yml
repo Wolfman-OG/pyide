@@ -1,0 +1,132 @@
+name: Build PyIDE
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system libraries that Qt needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-image0 libxcb-render-util0 \
+            libdbus-1-3 libfontconfig1
+      - run: python -m pip install -r requirements.txt pytest pytest-timeout
+      - run: python -m pytest -q --timeout 300
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  linux-deb:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the .deb installer
+        run: packaging/build_deb.sh "$(python3 -c 'import pyide; print(pyide.__version__)')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyIDE-linux-deb
+          path: dist/*.deb
+
+  windows:
+    needs: test
+    runs-on: ubuntu-latest   # NSIS builds Windows installers from Linux
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Windows installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          packaging/windows/build_windows_installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyIDE-windows-installer
+          path: dist/PyIDE-*-setup.exe
+
+  windows-test:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PyIDE-windows-installer
+          path: installer
+      - name: Install silently
+        run: |
+          $exe = Get-ChildItem installer -Filter "*-setup.exe" | Select-Object -First 1
+          $process = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          $log = "$env:LOCALAPPDATA\Programs\PyIDE\install.log"
+          if (Test-Path $log) { Get-Content $log }
+          if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
+      - name: Check the installed program
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\PyIDE"
+          & "$dir\venv\Scripts\python.exe" -c "import PySide6, jedi, ruff, pyide; print('PyIDE', pyide.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw "PyIDE components are missing" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PyIDE.lnk")) { throw "No Start menu shortcut" }
+          if (-not (Test-Path "$env:USERPROFILE\Documents\PyIDE Projects\hello.py")) { throw "No projects folder" }
+      - name: Uninstall silently and check Python is untouched
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\PyIDE"
+          $process = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller exit code $($process.ExitCode)" }
+          if (Test-Path "$dir\venv") { throw "The private environment was not removed" }
+          if (Test-Path "$dir\app") { throw "PyIDE's files were not removed" }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\PyIDE.lnk") { throw "Shortcut left behind" }
+          python --version
+          if ($LASTEXITCODE -ne 0) { throw "Python no longer works" }
+          if (-not (Test-Path "$env:USERPROFILE\Documents\PyIDE Projects\hello.py")) { throw "User projects were removed" }
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: Build the app
+        run: python -m PyInstaller --noconfirm packaging/pyide.spec
+      - name: Build the .pkg installer and a zipped app
+        run: |
+          python pyide/installer.py PyIDE "$(python -c 'import pyide; print(pyide.__version__)')"
+          ditto -c -k --keepParent dist/PyIDE.app dist/installer/PyIDE-mac-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PyIDE-mac
+          path: dist/installer/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-deb, windows-test, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in pyide/__init__.py
+        run: test "v$(python3 -c 'import pyide; print(pyide.__version__)')" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: PyIDE-*
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/*/* --repo "$GITHUB_REPOSITORY" \
+            --title "PyIDE $GITHUB_REF_NAME" --generate-notes

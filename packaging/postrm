@@ -1,0 +1,10 @@
+#!/bin/sh
+# Removes only what PyIDE created. The system's Python is never touched.
+set -e
+case "$1" in
+remove|purge)
+    rm -rf /opt/pyide/venv /opt/pyide/app
+    rmdir /opt/pyide 2>/dev/null || true
+    ;;
+esac
+exit 0

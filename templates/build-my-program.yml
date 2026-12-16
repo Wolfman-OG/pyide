@@ -1,0 +1,79 @@
+# Builds YOUR program for Linux, Windows and macOS on GitHub's own computers.
+# Copy this file into your program's repository as:  .github/workflows/build.yml
+# Then change the three settings under "env". Start a build by pushing, by pushing a
+# tag such as v1.0.0 (this also publishes a release), or from the Actions tab > Run workflow.
+name: Build my program
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  ENTRY: main.py       # the file that starts your program
+  NAME: MyProgram      # name of the finished program (letters, digits, dashes)
+  WINDOWED: "false"    # "true" for programs with windows (no black console window)
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, label: linux}
+          - {os: windows-latest, label: windows}
+          - {os: macos-latest, label: mac}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install requirements
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          if [ -f requirements.txt ]; then python -m pip install -r requirements.txt; fi
+      - name: Build
+        run: |
+          mode="--onefile"
+          flags=""
+          if [ "$WINDOWED" = "true" ]; then flags="--windowed"; fi
+          # A windowed Mac program is an app folder, not a single file.
+          if [ "$WINDOWED" = "true" ] && [ "$RUNNER_OS" = "macOS" ]; then mode="--onedir"; fi
+          python -m PyInstaller --noconfirm --clean $mode $flags --name "$NAME" "$ENTRY"
+      - name: Collect the result
+        run: |
+          mkdir out
+          if [ "$WINDOWED" = "true" ] && [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent "dist/$NAME.app" "out/$NAME-mac.zip"
+          else
+            cp "dist/$NAME" "out/" 2>/dev/null || cp "dist/$NAME.exe" "out/"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}-${{ matrix.label }}
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/*/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes

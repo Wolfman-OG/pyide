@@ -1,0 +1,8 @@
+Package: pyide
+Version: @VERSION@
+Architecture: all
+Maintainer: PyIDE <noreply@example.com>
+Depends: python3 (>= 3.10), python3-venv, git, libxcb-cursor0, libxkbcommon-x11-0, libxcb-icccm4, libxcb-keysyms1, libxcb-shape0, libxcb-xinerama0, libegl1, libgl1
+Description: Small IDE to run, debug, test and build Python applications
+ Downloads its own components (PySide6, jedi, ruff) into /opt/pyide
+ when installed. Uses the system Python but never changes or removes it.

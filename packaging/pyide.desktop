@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=PyIDE
+Comment=Run, debug, test and build Python applications
+Exec=/usr/bin/pyide %F
+Terminal=false
+Categories=Development;IDE;

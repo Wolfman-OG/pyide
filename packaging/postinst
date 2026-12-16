@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs after the files are unpacked. Checks the computer and downloads what is missing.
+set -e
+APP=/opt/pyide
+PY=/usr/bin/python3
+
+case "$1" in
+configure)
+    if [ ! -x "$PY" ] || ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+        echo "PyIDE: Python 3.10 or newer is required at $PY." >&2
+        echo "       Install it (sudo apt install python3) and run: sudo dpkg --configure pyide" >&2
+        exit 1
+    fi
+
+    # Components PyIDE needs: present and importable -> nothing to download.
+    if [ -x "$APP/venv/bin/python" ] && "$APP/venv/bin/python" -c 'import PySide6, jedi, ruff' 2>/dev/null; then
+        echo "PyIDE: all components already present."
+    else
+        echo "PyIDE: downloading components (PySide6, jedi, ruff). This can take a few minutes..."
+        rm -rf "$APP/venv"
+        if ! "$PY" -m venv "$APP/venv"; then
+            echo "PyIDE: could not create its private environment. Install python3-venv and run: sudo dpkg --configure pyide" >&2
+            rm -rf "$APP/venv"
+            exit 1
+        fi
+        if ! "$APP/venv/bin/python" -m pip install --disable-pip-version-check --quiet \
+                -r "$APP/requirements.txt"; then
+            echo "PyIDE: download failed. Check your internet connection, then run: sudo dpkg --configure pyide" >&2
+            rm -rf "$APP/venv"
+            exit 1
+        fi
+    fi
+    "$PY" -m compileall -q "$APP/app" >/dev/null 2>&1 || true
+    echo "PyIDE: ready. Start it with: pyide"
+    ;;
+esac
+exit 0
