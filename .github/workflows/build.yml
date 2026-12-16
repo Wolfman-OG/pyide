@@ -124,6 +124,12 @@ jobs:
         with:
           path: artifacts
           pattern: PyIDE-*
+      - name: Every installer must be present (never publish without them)
+        run: |
+          ls -R artifacts
+          for pattern in '*.deb' '*-setup.exe' '*.pkg'; do
+            find artifacts -name "$pattern" | grep -q . || { echo "MISSING: $pattern"; exit 1; }
+          done
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
